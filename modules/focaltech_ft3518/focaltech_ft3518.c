@@ -48,6 +48,7 @@ struct fts_ts_data {
 	bool suspended;
 	bool dt2w_enabled;
 	bool irq_wake_enabled;
+	bool irq_disabled;
 };
 
 static int fts_i2c_read(struct i2c_client *client, u8 reg, u8 *buf, int len)
@@ -120,6 +121,7 @@ static void fts_handle_gesture(struct fts_ts_data *ts)
 
 	if (gbuf[0] == FTS_GESTURE_DOUBLE_TAP) {
 		dev_info(&ts->client->dev, "ft3518: double-tap wakeup\n");
+		pm_wakeup_event(&ts->client->dev, 500);
 		input_report_key(ts->input, KEY_WAKEUP, 1);
 		input_sync(ts->input);
 		input_report_key(ts->input, KEY_WAKEUP, 0);
@@ -234,7 +236,10 @@ static void fts_suspend(struct fts_ts_data *ts)
 		if (!ts->irq_wake_enabled && !enable_irq_wake(ts->client->irq))
 			ts->irq_wake_enabled = true;
 	} else {
-		disable_irq(ts->client->irq);
+		if (!ts->irq_disabled) {
+			disable_irq(ts->client->irq);
+			ts->irq_disabled = true;
+		}
 		fts_i2c_write_reg(ts->client, FTS_REG_POWER_MODE, FTS_POWER_SLEEP);
 	}
 	ts->suspended = true;
@@ -259,8 +264,10 @@ static void fts_resume_work_fn(struct work_struct *work)
 	fts_hw_reset(ts, 120);
 	fts_i2c_write_reg(ts->client, FTS_REG_GESTURE_EN, 0x00);
 	fts_release_all_touches(ts);
-	if (!ts->dt2w_enabled)
+	if (ts->irq_disabled) {
 		enable_irq(ts->client->irq);
+		ts->irq_disabled = false;
+	}
 	ts->suspended = false;
 	mutex_unlock(&ts->lock);
 }

@@ -48,6 +48,7 @@ struct ams643_lcm {
 
 	bool prepared;
 	bool enabled;
+	bool power_on;
 	bool hbm_en;
 	bool hbm_wait;
 	bool aod_state;
@@ -272,17 +273,50 @@ static int lcm_disable(struct drm_panel *panel)
 	return 0;
 }
 
-static void lcm_power_off_rails(struct ams643_lcm *ctx)
+static int lcm_panel_poweron(struct drm_panel *panel)
 {
+	struct ams643_lcm *ctx = panel_to_lcm(panel);
+
+	if (ctx->prepared || ctx->power_on)
+		return 0;
+
+	if (ctx->bias_gpio)
+		gpiod_set_value_cansleep(ctx->bias_gpio, 1);
+	msleep(5);
+	wl2868c_set_ldo_enable(LDO3, 3000);
+	msleep(5);
+	if (ctx->reset_gpio) {
+		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+		msleep(5);
+		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+		msleep(5);
+		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+		msleep(15);
+	} else {
+		msleep(15);
+	}
+	ctx->power_on = true;
+	return 0;
+}
+
+static int lcm_panel_poweroff(struct drm_panel *panel)
+{
+	struct ams643_lcm *ctx = panel_to_lcm(panel);
+
+	if (ctx->prepared || !ctx->power_on)
+		return 0;
+
 	usleep_range(5000, 5500);
 	if (ctx->reset_gpio)
 		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
 	msleep(5);
-	wl2868c_set_ldo_disable(LDO3);
-	msleep(5);
 	if (ctx->bias_gpio)
 		gpiod_set_value_cansleep(ctx->bias_gpio, 0);
-	msleep(10);
+	msleep(5);
+	wl2868c_set_ldo_disable(LDO3);
+	msleep(15);
+	ctx->power_on = false;
+	return 0;
 }
 
 static int lcm_unprepare(struct drm_panel *panel)
@@ -292,6 +326,7 @@ static int lcm_unprepare(struct drm_panel *panel)
 	if (!ctx->prepared)
 		return 0;
 
+	ctx->error = 0;
 	lcm_dcs_write_seq_static(ctx, 0xf0, 0x5a, 0x5a);
 	lcm_dcs_write_seq_static(ctx, 0xb0, 0x0a, 0xb5);
 	lcm_dcs_write_seq_static(ctx, 0xb5, 0x48, 0x60, 0x00, 0x00, 0x03);
@@ -300,8 +335,6 @@ static int lcm_unprepare(struct drm_panel *panel)
 	msleep(10);
 	lcm_dcs_write_seq_static(ctx, 0x10);
 	msleep(120);
-
-	lcm_power_off_rails(ctx);
 
 	ctx->error = 0;
 	ctx->prepared = false;
@@ -324,21 +357,8 @@ static int lcm_prepare(struct drm_panel *panel)
 		ctx->aod_state = false;
 		ctx->error = 0;
 
-		if (ctx->bias_gpio)
-			gpiod_set_value_cansleep(ctx->bias_gpio, 1);
-		msleep(5);
-		wl2868c_set_ldo_enable(LDO3, 3000);
-		msleep(5);
-		if (ctx->reset_gpio) {
-			gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-			msleep(5);
-			gpiod_set_value_cansleep(ctx->reset_gpio, 0);
-			msleep(5);
-			gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-			msleep(15);
-		} else {
-			msleep(15);
-		}
+		if (!ctx->power_on)
+			lcm_panel_poweron(panel);
 
 		lcm_panel_init(ctx);
 		ret = ctx->error;
@@ -350,10 +370,11 @@ static int lcm_prepare(struct drm_panel *panel)
 		dev_warn(ctx->dev,
 			 "ams643ag01: init failed (%d) on attempt %d, cycling rails\n",
 			 ret, attempt + 1);
-		lcm_power_off_rails(ctx);
 		ctx->error = 0;
-		if (attempt == 0)
+		if (attempt == 0) {
+			lcm_panel_poweroff(panel);
 			msleep(15);
+		}
 	}
 
 	return ret;
@@ -515,6 +536,11 @@ static struct drm_display_mode *get_mode_by_id(struct drm_connector *connector,
 static int panel_ext_reset(struct drm_panel *panel, int on)
 {
 	struct ams643_lcm *ctx = panel_to_lcm(panel);
+
+	if (on == 2)
+		return lcm_panel_poweron(panel);
+	if (on == 3)
+		return lcm_panel_poweroff(panel);
 
 	if (ctx->reset_gpio)
 		gpiod_set_value_cansleep(ctx->reset_gpio, on);
@@ -711,6 +737,7 @@ static int lcm_mode_switch(struct drm_panel *panel,
 		return -EINVAL;
 
 	if (stage == AFTER_DSI_POWERON) {
+		ctx->error = 0;
 		lcm_dcs_write_seq_static(ctx, 0xf0, 0x5a, 0x5a);
 		if (drm_mode_vrefresh(m) == 90)
 			lcm_dcs_write_seq_static(ctx, 0x60, 0x08, 0x00);
@@ -835,6 +862,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	 */
 	ctx->prepared = false;
 	ctx->enabled = false;
+	ctx->power_on = false;
 	ctx->backlight_set = false;
 	ctx->esd_brightness = BRIGHTNESS_HALF;
 
