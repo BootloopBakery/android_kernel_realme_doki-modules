@@ -565,10 +565,17 @@ static int bq_psy_set_prop(struct power_supply *psy,
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
 		if (val->intval) {
-			/* Trigger BC1.2/HVDCP re-detection on VBUS attach */
-			bq_update_bits(bq, BQ2589X_REG_02, BIT(1), BIT(1));
-			mod_delayed_work(system_wq, &bq->irq_work,
-					 msecs_to_jiffies(250));
+			if (!bq->online ||
+			    bq->usb_type == POWER_SUPPLY_USB_TYPE_UNKNOWN) {
+				/* Trigger BC1.2/HVDCP detection on VBUS attach */
+				bq_update_bits(bq, BQ2589X_REG_02, BIT(1), BIT(1));
+				mod_delayed_work(system_wq, &bq->irq_work,
+						 msecs_to_jiffies(250));
+			} else {
+				bq_update_status(bq);
+				if (bq->psy)
+					power_supply_changed(bq->psy);
+			}
 		} else {
 			bq_update_status(bq);
 		}
@@ -592,6 +599,10 @@ static int bq_psy_is_writeable(struct power_supply *psy,
 	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT ||
 	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE;
 }
+
+static char *bq2589x_supplied_to[] = {
+	"mtk-master-charger",
+};
 
 static int bq2589x_probe(struct i2c_client *client)
 {
@@ -649,6 +660,8 @@ static int bq2589x_probe(struct i2c_client *client)
 
 	psy_cfg.drv_data = bq;
 	psy_cfg.fwnode = dev_fwnode(dev);
+	psy_cfg.supplied_to = bq2589x_supplied_to;
+	psy_cfg.num_supplicants = ARRAY_SIZE(bq2589x_supplied_to);
 	bq->psy = devm_power_supply_register(dev, &bq->psy_desc, &psy_cfg);
 	if (IS_ERR(bq->psy))
 		return dev_err_probe(dev, PTR_ERR(bq->psy),
