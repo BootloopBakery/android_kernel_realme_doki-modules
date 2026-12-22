@@ -54,6 +54,7 @@ eta6965_charger.ko
 mtk_chg_det.ko
 mtk_pd_adapter.ko
 mtk_pd_charging.ko
+sc8547_voocphy.ko
 mtk_charger_framework.ko
 mt6358_battery.ko
 leds-mtk.ko

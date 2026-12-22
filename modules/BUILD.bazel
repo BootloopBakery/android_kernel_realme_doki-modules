@@ -6061,6 +6061,22 @@ ddk_module(
 )
 
 ddk_module(
+    name = "sc8547_voocphy",
+    srcs = ["sc8547_voocphy/sc8547_voocphy.c"],
+    includes = [
+        "include",
+        "charger_class",
+    ],
+    out = "sc8547_voocphy.ko",
+    kernel_build = "//common/mindone:mindone",
+    copts = _MINDONE_COPTS,
+    deps = [
+        ":mindone_headers",
+        ":mindone_batch_l0_3",
+    ],
+)
+
+ddk_module(
     name = "sgm7220_typec",
     srcs = ["sgm7220_typec/sgm7220_typec.c"],
     includes = ["include"],
@@ -6229,6 +6245,7 @@ kernel_module_group(
         ":panel_oplus2269c_ams643ag01",
         ":focaltech_ft3518",
         ":bq2589x_charger",
+        ":sc8547_voocphy",
         ":sgm7220_typec",
         ":goodix_fp",
         ":regulator_vibrator",
