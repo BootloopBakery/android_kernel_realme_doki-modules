@@ -497,6 +497,12 @@ int vcu_enc_set_ctx(struct venc_vcu_inst *vcu,
 		(void *)vcu->ctx,
 		src_vb, dst_vb,
 		VCU_VENC);
+	if (VCU_FPTR(vcu_set_general_buf))
+		VCU_FPTR(vcu_set_general_buf)(vcu->dev,
+			NULL,
+			(frm_buf && frm_buf->has_meta) ? frm_buf->meta_dma : NULL,
+			(frm_buf && frm_buf->has_meta) ? frm_buf->meta_addr : 0,
+			VCU_VENC);
 
 	return err;
 }

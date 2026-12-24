@@ -153,7 +153,8 @@ static bool mtk_vcu_buffer_contains(u64 base, size_t size, u64 addr, size_t len)
 
 void *mtk_vcu_set_buffer(struct mtk_vcu_queue *vcu_queue,
 	struct mem_obj *mem_buff_data, struct vb2_buffer *src_vb,
-	struct vb2_buffer *dst_vb, struct dma_buf **map_dbuf, size_t *offset)
+	struct vb2_buffer *dst_vb, struct dma_buf *gen_dbuf,
+	dma_addr_t gen_dma, struct dma_buf **map_dbuf, size_t *offset)
 {
 	struct mtk_vcu_mem *vcu_buffer;
 	struct vb2_buffer *vb;
@@ -244,6 +245,22 @@ void *mtk_vcu_set_buffer(struct mtk_vcu_queue *vcu_queue,
 			mem_priv = vcu_buffer->mem_priv;
 			goto out;
 		}
+	}
+	if (gen_dbuf && gen_dma &&
+	    mtk_vcu_buffer_contains(gen_dma, gen_dbuf->size,
+				    mem_buff_data->iova, mem_buff_data->len)) {
+		get_dma_buf(gen_dbuf);
+		*offset = mem_buff_data->iova - gen_dma;
+		vcu_buffer = &vcu_queue->bufs[vcu_queue->num_buffers++];
+		vcu_buffer->dbuf = gen_dbuf;
+		vcu_buffer->iova = gen_dma;
+		vcu_buffer->size = gen_dbuf->size;
+		vcu_buffer->mem_priv = gen_dbuf;
+		atomic_set(&vcu_buffer->ref_cnt, 1);
+		get_dma_buf(gen_dbuf);
+		*map_dbuf = gen_dbuf;
+		mem_priv = vcu_buffer->mem_priv;
+		goto out;
 	}
 out:
 	mutex_unlock(&vcu_queue->mmap_lock);

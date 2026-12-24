@@ -69,6 +69,7 @@ struct vcu_v4l2_callback_func {
 	void (*enc_unlock)(void *ctx_unlock, int core_id);
 };
 
+struct dma_buf;
 struct vcu_v4l2_func {
 	struct platform_device *(*vcu_get_plat_device)(struct platform_device *pdev);
 	int (*vcu_load_firmware)(struct platform_device *pdev);
@@ -97,6 +98,9 @@ struct vcu_v4l2_func {
 	int (*vcu_get_log)(char *val, unsigned int val_len);
 	void (*vcu_get_gce_lock)(struct platform_device *pdev, unsigned long codec_type);
 	void (*vcu_put_gce_lock)(struct platform_device *pdev, unsigned long codec_type);
+	int (*vcu_set_general_buf)(struct platform_device *pdev,
+			 struct vb2_buffer *dst_vb, struct dma_buf *dbuf,
+			 dma_addr_t dma_addr, unsigned long type);
 };
 extern struct vcu_v4l2_func vcu_func;
 
@@ -128,6 +132,9 @@ int vcu_set_codec_ctx(struct platform_device *pdev,
 		 struct vb2_buffer *dst_vb, unsigned long type);
 int vcu_clear_codec_ctx(struct platform_device *pdev,
 		 void *codec_ctx, unsigned long type);
+int vcu_set_general_buf(struct platform_device *pdev,
+		 struct vb2_buffer *dst_vb, struct dma_buf *dbuf,
+		 dma_addr_t dma_addr, unsigned long type);
 void vcu_get_gce_lock(struct platform_device *pdev, unsigned long codec_type);
 void vcu_put_gce_lock(struct platform_device *pdev, unsigned long codec_type);
 

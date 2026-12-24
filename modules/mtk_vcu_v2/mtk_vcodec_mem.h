@@ -97,7 +97,8 @@ void mtk_vcu_mem_job_put(struct mtk_vcu_queue *vcu_queue);
 
 void *mtk_vcu_set_buffer(struct mtk_vcu_queue *vcu_queue,
 	struct mem_obj *mem_buff_data, struct vb2_buffer *src_vb,
-	struct vb2_buffer *dst_vb, struct dma_buf **map_dbuf, size_t *offset);
+	struct vb2_buffer *dst_vb, struct dma_buf *gen_dbuf,
+	dma_addr_t gen_dma, struct dma_buf **map_dbuf, size_t *offset);
 
 void *mtk_vcu_get_buffer(struct mtk_vcu_queue *vcu_queue,
 						 struct mem_obj *mem_buff_data);

@@ -429,7 +429,22 @@ static int vcu_dec_ipi_handler_locked(void *data, unsigned int len, void *priv)
 					vsi->general_buf_size = 0;
 					mtk_vcodec_debug(vcu, "no general buf dmabuf");
 				}
+				if (VCU_FPTR(vcu_set_general_buf)) {
+					struct mtk_video_dec_buf *dst_buf =
+						container_of(pfb,
+							struct mtk_video_dec_buf,
+							frame_buffer);
+
+					VCU_FPTR(vcu_set_general_buf)(vcu->dev,
+						&dst_buf->vb.vb2_buf,
+						pfb->dma_general_buf,
+						pfb->dma_general_addr,
+						VCU_VDEC);
+				}
 			} else {
+				if (VCU_FPTR(vcu_set_general_buf))
+					VCU_FPTR(vcu_set_general_buf)(vcu->dev,
+						NULL, NULL, 0, VCU_VDEC);
 				vsi->dec.index = 0xFF;
 				mtk_vcodec_err(vcu, "Cannot get frame buffer from V4l2\n");
 			}
@@ -607,6 +622,12 @@ int vcu_dec_set_ctx(struct vdec_vcu_inst *vcu,
 		(void *)vcu->ctx,
 		src_vb, dst_vb,
 		VCU_VDEC);
+	if (VCU_FPTR(vcu_set_general_buf))
+		VCU_FPTR(vcu_set_general_buf)(vcu->dev,
+			NULL,
+			fb ? fb->dma_general_buf : NULL,
+			fb ? fb->dma_general_addr : 0,
+			VCU_VDEC);
 
 	return err;
 }

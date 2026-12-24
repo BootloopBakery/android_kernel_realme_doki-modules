@@ -337,6 +337,8 @@ struct mtk_vcu {
 	void *curr_ctx[VCU_CODEC_MAX];
 	struct vb2_buffer *curr_src_vb[VCU_CODEC_MAX];
 	struct vb2_buffer *curr_dst_vb[VCU_CODEC_MAX];
+	struct dma_buf *curr_general_buf[VCU_CODEC_MAX];
+	dma_addr_t curr_general_dma[VCU_CODEC_MAX];
 	wait_queue_head_t gce_wq[VCU_CODEC_MAX];
 	struct gce_ctx_info gce_info[VCODEC_INST_MAX];
 	atomic_t gce_job_cnt[VCU_CODEC_MAX][GCE_THNUM_MAX];
@@ -1847,6 +1849,7 @@ int vcu_clear_codec_ctx(struct platform_device *pdev,
 		 void *codec_ctx, unsigned long type)
 {
 	struct mtk_vcu *vcu;
+	struct dma_buf *old_dbuf;
 
 	if (IS_ERR_OR_NULL(pdev) || type >= VCU_CODEC_MAX) {
 		pr_info("[VCU] %s: Invalid pdev %p type %lu\n", __func__, pdev, type);
@@ -1861,11 +1864,47 @@ int vcu_clear_codec_ctx(struct platform_device *pdev,
 	vcu->curr_ctx[type] = NULL;
 	vcu->curr_src_vb[type] = NULL;
 	vcu->curr_dst_vb[type] = NULL;
+	old_dbuf = vcu->curr_general_buf[type];
+	vcu->curr_general_buf[type] = NULL;
+	vcu->curr_general_dma[type] = 0;
 	mutex_unlock(&vcu->vcu_gce_mutex[type]);
+	if (old_dbuf)
+		dma_buf_put(old_dbuf);
 
 	return 0;
 }
 EXPORT_SYMBOL_GPL(vcu_clear_codec_ctx);
+
+int vcu_set_general_buf(struct platform_device *pdev,
+		 struct vb2_buffer *dst_vb, struct dma_buf *dbuf,
+		 dma_addr_t dma_addr, unsigned long type)
+{
+	struct mtk_vcu *vcu;
+	struct dma_buf *old_dbuf;
+
+	if (IS_ERR_OR_NULL(pdev) || type >= VCU_CODEC_MAX) {
+		pr_info("[VCU] %s: Invalid pdev %p type %lu\n", __func__, pdev, type);
+		return -EINVAL;
+	}
+	vcu = platform_get_drvdata(pdev);
+
+	if (dbuf)
+		get_dma_buf(dbuf);
+
+	mutex_lock(&vcu->vcu_gce_mutex[type]);
+	if (dst_vb)
+		vcu->curr_dst_vb[type] = dst_vb;
+	old_dbuf = vcu->curr_general_buf[type];
+	vcu->curr_general_buf[type] = dbuf;
+	vcu->curr_general_dma[type] = dbuf ? dma_addr : 0;
+	mutex_unlock(&vcu->vcu_gce_mutex[type]);
+
+	if (old_dbuf)
+		dma_buf_put(old_dbuf);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(vcu_set_general_buf);
 
 void *vcu_mapping_dm_addr(struct platform_device *pdev,
 			  uintptr_t dtcm_dmem_addr, size_t len)
@@ -2337,6 +2376,8 @@ static int mtk_vcu_mmap_iova(struct mtk_vcu_queue *vcu_queue,
 	struct mtk_vcu *vcu = vcu_queue->vcu;
 	struct mtk_vcu_buf_vma *mapping;
 	struct vb2_buffer *src_vb = NULL, *dst_vb = NULL;
+	struct dma_buf *gen_dbuf = NULL;
+	dma_addr_t gen_dma = 0;
 	struct scatterlist *sg;
 	struct mem_obj mem = { 0 };
 	unsigned long length = vma->vm_end - vma->vm_start;
@@ -2363,9 +2404,12 @@ static int mtk_vcu_mmap_iova(struct mtk_vcu_queue *vcu_queue,
 		mutex_lock(&vcu->vcu_gce_mutex[type]);
 		src_vb = vcu->curr_src_vb[type];
 		dst_vb = vcu->curr_dst_vb[type];
+		gen_dbuf = vcu->curr_general_buf[type];
+		gen_dma = vcu->curr_general_dma[type];
 	}
 	mapping->mem_priv = mtk_vcu_set_buffer(vcu_queue, &mem, src_vb,
-					       dst_vb, &mapping->dbuf, &offset);
+					       dst_vb, gen_dbuf, gen_dma,
+					       &mapping->dbuf, &offset);
 	if (type >= 0)
 		mutex_unlock(&vcu->vcu_gce_mutex[type]);
 	if (IS_ERR_OR_NULL(mapping->mem_priv)) {
@@ -3516,6 +3560,8 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 		vcu->curr_ctx[i] = NULL;
 		vcu->curr_src_vb[i] = NULL;
 		vcu->curr_dst_vb[i] = NULL;
+		vcu->curr_general_buf[i] = NULL;
+		vcu->curr_general_dma[i] = 0;
 	}
 	vcu->is_entering_suspend = 0;
 	pm_notifier(mtk_vcu_suspend_notifier, 0);
@@ -3546,6 +3592,7 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 	vcu_func.vcu_set_log = vcu_set_log;
 	vcu_func.vcu_get_gce_lock = vcu_get_gce_lock;
 	vcu_func.vcu_put_gce_lock = vcu_put_gce_lock;
+	vcu_func.vcu_set_general_buf = vcu_set_general_buf;
 
 	dev_dbg(dev, "[VCU] initialization completed\n");
 	return 0;
@@ -3591,7 +3638,15 @@ MODULE_DEVICE_TABLE(of, mtk_vcu_match);
 static void mtk_vcu_remove(struct platform_device *pdev)
 {
 	struct mtk_vcu *vcu = platform_get_drvdata(pdev);
+	int i;
 
+	for (i = 0; i < (int)VCU_CODEC_MAX; i++) {
+		if (vcu->curr_general_buf[i]) {
+			dma_buf_put(vcu->curr_general_buf[i]);
+			vcu->curr_general_buf[i] = NULL;
+			vcu->curr_general_dma[i] = 0;
+		}
+	}
 	vcu_free_d_ext_mem(vcu);
 	if (vcu->is_open == true)
 		vcu->is_open = false;
